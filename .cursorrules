@@ -1,0 +1,2231 @@
+# Go Multitenant Application - Cursor Rules
+
+## ⚠️ CRITICAL: Rules Compliance Reminder
+
+**THIS FILE CONTAINS MANDATORY RULES FOR ALL CODE GENERATION AND MODIFICATIONS**
+
+### Rules Adherence Requirements
+
+🔴 **MUST FOLLOW**: All rules in this file are **MANDATORY** unless explicitly marked as optional. Violation of these rules will result in:
+- Architectural violations
+- Code quality degradation
+- Performance issues
+- Maintainability problems
+- Security vulnerabilities
+
+### How to Use These Rules
+
+1. **AI Assistant MUST**:
+   - ✅ Read and understand ALL rules before generating code
+   - ✅ Apply rules consistently across the entire codebase
+   - ✅ Reference specific rule sections when making decisions
+   - ✅ Explain rule violations if suggesting alternatives
+
+2. **Critical Rules** (NEVER VIOLATE):
+   - ❌ **Section 1.2**: Dependency Rules - Domain layer must NEVER import infrastructure/presentation
+   - ❌ **Section 1.4**: Circular Dependency Prevention - NO circular imports allowed
+   - ❌ **Section 9.4**: Idiomatic Go Rules - Follow idiomatic Go patterns
+   - ❌ **Section 6.2**: SQL Query Best Practices - Performance-critical rules
+   - ❌ **Section 10**: Connection Pool Rules - Database connection management
+
+3. **When Rules Conflict**:
+   - Prioritize: Security > Architecture > Performance > Style
+   - Document any exceptions with clear justification
+   - Consider if rule needs updating rather than violating
+
+4. **Code Review Checklist**:
+   - [ ] All dependencies follow Section 1.2 (Dependency Rules)
+   - [ ] No circular dependencies (Section 1.4)
+   - [ ] Idiomatic Go patterns followed (Section 9.4)
+   - [ ] SQL queries optimized (Section 6.2)
+   - [ ] Error handling is idiomatic (Section 9.4.1)
+   - [ ] Tests follow TDD rules (Section 8)
+
+5. **Verification Commands**:
+   ```bash
+   # Check for circular dependencies
+   go build ./...
+   
+   # Check idiomatic Go violations
+   golangci-lint run
+   
+   # Run tests
+   go test ./...
+   ```
+
+### Quick Reference Reminders
+
+**Architecture**: Presentation → Application → Domain ← Infrastructure  
+**Error Handling**: Always wrap errors with context using `fmt.Errorf` with `%w`  
+**SQL Queries**: Explicit columns, pagination, indexes, prepared statements  
+**Connection Pools**: VERY SMALL (3 per tenant) due to PostgreSQL global limit  
+**Idiomatic Go**: Zero values, small interfaces, accept interfaces return structs  
+
+---
+
+## Project Overview
+
+A multitenant Go application with Clean Architecture, SOLID principles, and Domain-Driven Design (DDD).
+- **Target**: Robust, Scalable, High Performance, Maintainable
+- **Tech Stack**: Go 1.25+, PostgreSQL, pgx/v5, sqlc, Chi router
+- **Architecture**: Multi-database (1 landlord + multiple tenant databases)
+
+---
+
+## 1. Architecture Rules
+
+### 1.1 Layer Structure (STRICT)
+
+```
+internal/
+├── domain/           # Core business logic (NO external dependencies)
+├── application/      # Use cases, DTOs, services
+├── infrastructure/   # Technical implementations (DB, cache, external)
+└── presentation/     # HTTP handlers, middleware
+```
+
+### 1.2 Dependency Rules (NEVER VIOLATE)
+
+- ✅ Domain layer: NO dependencies on other layers
+- ✅ Application layer: Only depends on Domain
+- ✅ Infrastructure: Implements Domain interfaces
+- ✅ Presentation: Depends on Application and Domain
+- ❌ NEVER import infrastructure from domain
+- ❌ NEVER import presentation from application
+
+### 1.3 Package Imports Order
+
+```go
+import (
+    // 1. Standard library
+    "context"
+    "fmt"
+    
+    // 2. Third-party packages
+    "github.com/go-chi/chi/v5"
+    "github.com/jackc/pgx/v5"
+    
+    // 3. Internal packages
+    "go-multitenant/internal/domain/tenant"
+)
+```
+
+### 1.4 Circular Dependency Prevention (CRITICAL)
+
+**What is Circular Dependency?**
+```
+Package A imports Package B
+Package B imports Package A
+→ Compilation error: import cycle not allowed
+```
+
+**What is Dependency Hell?**
+```
+Too many interconnected dependencies
+→ Hard to maintain, hard to test, hard to refactor
+```
+
+#### 1.4.1 Dependency Flow Rules (STRICT)
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    ALLOWED DEPENDENCY FLOW                   │
+│                                                              │
+│   presentation ──► application ──► domain ◄── infrastructure│
+│        │                │            ▲                       │
+│        │                │            │                       │
+│        └────────────────┴────────────┘                       │
+│                                                              │
+│   ✅ All layers can ONLY depend on DOMAIN                   │
+│   ✅ Dependencies always point INWARD                       │
+│   ❌ NO outward dependencies allowed                        │
+└─────────────────────────────────────────────────────────────┘
+```
+
+#### 1.4.2 Import Rules per Layer
+
+```go
+// ═══════════════════════════════════════════════════════════
+// DOMAIN LAYER - MUST NOT import other layers!
+// ═══════════════════════════════════════════════════════════
+// internal/domain/tenant/entity.go
+package tenant
+
+import (
+    // ✅ Standard library ONLY
+    "errors"
+    "time"
+    
+    // ✅ Domain shared packages
+    "go-multitenant/internal/domain/shared"
+    
+    // ✅ External libs with no side effects
+    "github.com/google/uuid"
+    
+    // ❌ NEVER: import application
+    // ❌ NEVER: import infrastructure  
+    // ❌ NEVER: import presentation
+)
+
+// ═══════════════════════════════════════════════════════════
+// APPLICATION LAYER - Only import domain
+// ═══════════════════════════════════════════════════════════
+// internal/application/tenant/service.go
+package tenant
+
+import (
+    // ✅ Standard library
+    "context"
+    
+    // ✅ Domain layer
+    "go-multitenant/internal/domain/tenant"
+    "go-multitenant/internal/domain/shared"
+    
+    // ❌ NEVER: import infrastructure
+    // ❌ NEVER: import presentation
+    // ❌ NEVER: import other application packages (unless necessary)
+)
+
+// ═══════════════════════════════════════════════════════════
+// INFRASTRUCTURE LAYER - Implements domain interfaces
+// ═══════════════════════════════════════════════════════════
+// internal/infrastructure/persistence/postgres/tenant_repository.go
+package postgres
+
+import (
+    // ✅ Standard library
+    "context"
+    
+    // ✅ External libs
+    "github.com/jackc/pgx/v5"
+    
+    // ✅ Domain layer (for interfaces & entities)
+    "go-multitenant/internal/domain/tenant"
+    
+    // ✅ Infrastructure internal packages
+    "go-multitenant/internal/infrastructure/persistence/postgres/queries"
+    
+    // ❌ NEVER: import application
+    // ❌ NEVER: import presentation
+)
+
+// ═══════════════════════════════════════════════════════════
+// PRESENTATION LAYER - Depends on application & domain
+// ═══════════════════════════════════════════════════════════
+// internal/presentation/http/handlers/tenant_handler.go
+package handlers
+
+import (
+    // ✅ Standard library
+    "net/http"
+    
+    // ✅ Application layer
+    "go-multitenant/internal/application/tenant"
+    
+    // ✅ Domain layer (for errors, types)
+    domain "go-multitenant/internal/domain/tenant"
+    
+    // ❌ NEVER: import infrastructure directly
+    // Handler must not access database directly!
+)
+```
+
+#### 1.4.3 Common Circular Dependency Patterns & Solutions
+
+**Pattern 1: Two packages importing each other**
+```go
+// ❌ BAD: Circular dependency
+// package user imports package tenant
+// package tenant imports package user
+
+// ✅ SOLUTION 1: Extract shared types ke package baru
+internal/domain/shared/
+├── types.go      // Shared types
+├── interfaces.go // Shared interfaces
+└── errors.go     // Shared errors
+
+// ✅ SOLUTION 2: Use interfaces (Dependency Inversion)
+// package tenant defines interface, package user implements
+```
+
+**Pattern 2: Repository needs multiple entities**
+```go
+// ❌ BAD: UserRepository imports TenantRepository
+// internal/infrastructure/persistence/user_repository.go
+import "go-multitenant/internal/infrastructure/persistence/tenant_repository"
+
+// ✅ SOLUTION: Both implement domain interfaces
+// Repository only depends on domain, not on other repositories
+type UserRepository interface {
+    FindByIDWithTenant(ctx context.Context, userID, tenantID uint) (*User, error)
+}
+```
+
+**Pattern 3: Service needs another service**
+```go
+// ❌ BAD: Circular service dependency
+// TenantService imports UserService
+// UserService imports TenantService
+
+// ✅ SOLUTION 1: Create orchestrating service
+type TenantUserService struct {
+    tenantSvc TenantService
+    userSvc   UserService
+}
+
+// ✅ SOLUTION 2: Use domain events (async decoupling)
+// TenantService publishes TenantCreatedEvent
+// UserService subscribes to TenantCreatedEvent
+
+// ✅ SOLUTION 3: Use interfaces, inject via constructor
+type TenantService struct {
+    userFinder UserFinder // Interface, not concrete UserService
+}
+
+type UserFinder interface {
+    FindByTenantID(ctx context.Context, tenantID uint) ([]*User, error)
+}
+```
+
+**Pattern 4: Middleware needs service, service needs middleware context**
+```go
+// ❌ BAD: Circular between middleware and service
+// Middleware sets context, service reads context
+// Service imported in middleware, middleware types in service
+
+// ✅ SOLUTION: Use pkg/ for shared context types
+// pkg/context/tenant.go
+package context
+
+type TenantContext struct {
+    TenantID     uuid.UUID
+    DatabaseName string
+}
+
+func GetTenantContext(ctx context.Context) *TenantContext { ... }
+func SetTenantContext(ctx context.Context, tc *TenantContext) context.Context { ... }
+
+// Now both middleware and service import pkg/context
+// No circular dependency!
+```
+
+#### 1.4.4 Package Organization to Prevent Cycles
+
+```
+internal/
+├── domain/                    # Core - NO outward dependencies
+│   ├── shared/               # Shared domain types
+│   │   ├── aggregate_root.go
+│   │   ├── entity.go
+│   │   ├── value_object.go
+│   │   ├── domain_event.go
+│   │   └── errors.go         # Shared domain errors
+│   ├── tenant/
+│   │   ├── entity.go
+│   │   ├── repository.go     # Interface only
+│   │   ├── service.go        # Domain service interface
+│   │   └── errors.go         # Tenant-specific errors
+│   └── user/
+│       └── ...
+│
+├── application/              # Use cases - depends on domain only
+│   ├── shared/
+│   │   ├── dto.go           # Base DTOs
+│   │   └── errors.go        # Application errors
+│   ├── tenant/
+│   │   ├── dto.go
+│   │   ├── service.go       # Uses domain.TenantRepository (interface)
+│   │   └── commands/        # CQRS commands
+│   └── user/
+│       └── ...
+│
+├── infrastructure/           # Implementations - depends on domain
+│   ├── persistence/
+│   │   ├── postgres/
+│   │   │   ├── db.go        # Connection management
+│   │   │   ├── tenant_repository.go  # Implements domain.TenantRepository
+│   │   │   └── queries/     # sqlc generated
+│   │   └── cache/
+│   └── config/
+│
+└── presentation/             # HTTP layer - depends on application & domain
+    └── http/
+        ├── handlers/
+        ├── middleware/
+        └── router.go
+
+pkg/                          # Shared utilities - NO internal imports
+├── errors/                   # Generic error types
+├── context/                  # Context utilities (tenant, user, request ID)
+├── logger/                   # Logging utilities
+└── validator/                # Validation utilities
+```
+
+#### 1.4.5 Dependency Injection Pattern (Prevent Circular)
+
+```go
+// ═══════════════════════════════════════════════════════════
+// Wire dependencies in main.go or container
+// Dependencies flow TOP-DOWN, never circular
+// ═══════════════════════════════════════════════════════════
+
+// cmd/api/main.go
+func main() {
+    // 1. Infrastructure (no dependencies on internal packages)
+    db := setupDatabase()
+    
+    // 2. Repositories (depend on domain interfaces)
+    tenantRepo := postgres.NewTenantRepository(db)
+    userRepo := postgres.NewUserRepository(db)
+    corporateRepo := postgres.NewCorporateRepository(db)
+    
+    // 3. Domain services (depend on repositories via interfaces)
+    tenantDomainSvc := tenant.NewDomainService(tenantRepo)
+    
+    // 4. Application services (depend on repos & domain services)
+    tenantSvc := application.NewTenantService(tenantRepo, tenantDomainSvc)
+    userSvc := application.NewUserService(userRepo, tenantRepo)
+    
+    // 5. Handlers (depend on application services)
+    tenantHandler := handlers.NewTenantHandler(tenantSvc)
+    userHandler := handlers.NewUserHandler(userSvc)
+    
+    // 6. Middleware (may depend on repos, not services)
+    tenantMiddleware := middleware.NewTenantMiddleware(corporateRepo, dbManager)
+    
+    // 7. Router (wires handlers & middleware)
+    router := setupRouter(tenantHandler, userHandler, tenantMiddleware)
+    
+    // Dependencies: main → presentation → application → domain ← infrastructure
+    // No cycles possible!
+}
+```
+
+#### 1.4.6 Testing for Circular Dependencies
+
+```bash
+# Check for import cycles
+go build ./...
+
+# If there's a cycle, you'll see:
+# package go-multitenant/internal/domain/tenant
+#     imports go-multitenant/internal/application/tenant
+#     imports go-multitenant/internal/domain/tenant
+# import cycle not allowed
+
+# Visual dependency check (optional tool)
+# go install github.com/loov/goda@latest
+# goda graph ./internal/... | dot -Tpng -o deps.png
+```
+
+#### 1.4.7 Checklist: Before Adding Import
+
+```
+Before adding any import, ask yourself:
+
+□ Does this import follow the dependency flow?
+  - domain ← (all layers can import)
+  - application ← (presentation, NOT infrastructure)
+  - infrastructure → domain only
+  - presentation → application & domain
+
+□ Am I importing a concrete implementation or an interface?
+  - ✅ Import interface from domain
+  - ❌ Import concrete from infrastructure
+
+□ Will this create a cycle?
+  - Check if the target package already imports my package
+  - If yes, consider extracting shared types to pkg/ or domain/shared/
+
+□ Is there a simpler way?
+  - Can I use an interface instead?
+  - Can I use dependency injection?
+  - Can I extract shared code to a new package?
+```
+
+---
+
+## 2. Domain Layer Rules
+
+### 2.1 Entities
+
+```go
+// Entity MUST have:
+// - Identity (ID, UUID)
+// - Business behavior (methods)
+// - Domain events capability
+
+type Tenant struct {
+    shared.AggregateRoot           // Embed aggregate root
+    ID        uint                 // Identity
+    UUID      uuid.UUID            // Business identity
+    Name      string
+    Subdomain Subdomain            // Value Object
+    IsActive  bool
+}
+
+// ✅ Rich domain model - entity has behavior
+func (t *Tenant) Activate() error {
+    if t.IsActive {
+        return ErrTenantAlreadyActive
+    }
+    t.IsActive = true
+    t.UpdateTimestamp()
+    t.AddDomainEvent(NewTenantActivatedEvent(t.UUID))
+    return nil
+}
+
+// ❌ NEVER: Anemic domain model
+// Don't create entity as just a data container
+```
+
+### 2.2 Value Objects
+
+```go
+// Value Object MUST be:
+// - Immutable (private fields)
+// - Self-validating (validation in constructor)
+// - Equality by value
+
+type Subdomain struct {
+    value string  // Private, immutable
+}
+
+func NewSubdomain(value string) (*Subdomain, error) {
+    // Validation in constructor
+    if len(value) < 3 || len(value) > 63 {
+        return nil, ErrInvalidSubdomain
+    }
+    if !subdomainRegex.MatchString(value) {
+        return nil, ErrInvalidSubdomainFormat
+    }
+    return &Subdomain{value: strings.ToLower(value)}, nil
+}
+
+func (s Subdomain) Value() string {
+    return s.value  // Read-only access
+}
+
+func (s Subdomain) Equals(other Subdomain) bool {
+    return s.value == other.value
+}
+```
+
+### 2.3 Repository Interfaces
+
+```go
+// Repository interface in domain layer
+// Implementation in infrastructure layer
+
+type TenantRepository interface {
+    Save(ctx context.Context, tenant *Tenant) error
+    FindByID(ctx context.Context, id uint) (*Tenant, error)
+    FindByUUID(ctx context.Context, uuid uuid.UUID) (*Tenant, error)
+    FindBySubdomain(ctx context.Context, subdomain string) (*Tenant, error)
+    ExistsBySubdomain(ctx context.Context, subdomain string) (bool, error)
+}
+
+// ✅ Small, focused interface (ISP)
+// ❌ NEVER: Large interface with unused methods
+```
+
+### 2.4 Domain Errors
+
+```go
+// Domain errors in domain layer
+var (
+    ErrTenantNotFound      = errors.New("tenant not found")
+    ErrTenantAlreadyActive = errors.New("tenant is already active")
+    ErrInvalidSubdomain    = errors.New("invalid subdomain")
+)
+```
+
+---
+
+## 3. Application Layer Rules
+
+### 3.1 Use Cases
+
+```go
+// One use case = one business operation
+// Use case orchestrates domain objects
+
+type CreateTenantHandler struct {
+    repo      tenant.TenantRepository
+    domainSvc tenant.DomainService
+    eventBus  EventBus
+}
+
+func (h *CreateTenantHandler) Handle(ctx context.Context, cmd CreateTenantCommand) (*TenantDTO, error) {
+    // 1. Validate uniqueness (domain service)
+    if err := h.domainSvc.ValidateSubdomainUniqueness(ctx, cmd.Subdomain); err != nil {
+        return nil, err
+    }
+    
+    // 2. Create entity
+    t, err := tenant.NewTenant(cmd.Name, cmd.Subdomain, cmd.Domain)
+    if err != nil {
+        return nil, err
+    }
+    
+    // 3. Save
+    if err := h.repo.Save(ctx, t); err != nil {
+        return nil, fmt.Errorf("save tenant: %w", err)
+    }
+    
+    // 4. Publish domain events
+    for _, event := range t.GetDomainEvents() {
+        _ = h.eventBus.Publish(ctx, event)
+    }
+    
+    // 5. Return DTO
+    return toDTO(t), nil
+}
+```
+
+### 3.2 DTOs
+
+```go
+// DTO for transferring data between layers
+// Validation di DTO
+
+type CreateTenantDTO struct {
+    Name      string `json:"name"`
+    Subdomain string `json:"subdomain"`
+    Domain    string `json:"domain"`
+}
+
+func (dto *CreateTenantDTO) Validate() error {
+    if len(dto.Name) < 3 || len(dto.Name) > 100 {
+        return errors.New("name must be between 3 and 100 characters")
+    }
+    // ... more validation
+    return nil
+}
+```
+
+---
+
+## 4. Infrastructure Layer Rules
+
+### 4.1 Repository Implementation
+
+```go
+// Implementation uses sqlc generated code
+// Maps between domain entities and database models
+
+type postgresTenantRepository struct {
+    q *queries.Queries
+}
+
+func NewTenantRepository(q *queries.Queries) tenant.TenantRepository {
+    return &postgresTenantRepository{q: q}
+}
+
+func (r *postgresTenantRepository) FindByID(ctx context.Context, id uint) (*tenant.Tenant, error) {
+    row, err := r.q.GetTenantByID(ctx, int64(id))
+    if err != nil {
+        if errors.Is(err, pgx.ErrNoRows) {
+            return nil, tenant.ErrTenantNotFound
+        }
+        return nil, fmt.Errorf("get tenant by id %d: %w", id, err)
+    }
+    return mapRowToTenant(row), nil
+}
+```
+
+### 4.2 Database Connection (Multi-Tenant)
+
+```go
+// DBManager manages landlord + tenant database connections
+// Connection pool configuration CRITICAL!
+
+type DBManager struct {
+    landlordPool *pgxpool.Pool
+    tenantPools  map[string]*pgxpool.Pool  // Cached tenant pools
+    mu           sync.RWMutex
+    config       DBConfig
+}
+
+// ⚠️ CRITICAL: Pool size VERY SMALL because sharing single PostgreSQL instance
+// PostgreSQL default max_connections = 100 (GLOBAL for entire instance)
+type DBConfig struct {
+    LandlordMaxConns     int  // 20 (for max_connections=100)
+    TenantMaxConns       int  // 3 per tenant (VERY SMALL!)
+    GlobalMaxTotalConns  int  // 80 (buffer 20 for admin)
+    GlobalMaxTenantPools int  // 20 max active tenant pools
+}
+```
+
+---
+
+## 5. Presentation Layer Rules
+
+### 5.1 Handlers
+
+```go
+// Thin handlers - only HTTP concerns
+// Delegate to application layer
+
+func (h *TenantHandler) Create(w http.ResponseWriter, r *http.Request) {
+    // 1. Parse request
+    var dto CreateTenantDTO
+    if err := json.NewDecoder(r.Body).Decode(&dto); err != nil {
+        respondError(w, http.StatusBadRequest, "invalid request body")
+        return
+    }
+    
+    // 2. Validate
+    if err := dto.Validate(); err != nil {
+        respondError(w, http.StatusBadRequest, err.Error())
+        return
+    }
+    
+    // 3. Call application service
+    result, err := h.service.CreateTenant(r.Context(), dto)
+    if err != nil {
+        handleError(w, err)
+        return
+    }
+    
+    // 4. Respond
+    respondJSON(w, http.StatusCreated, result)
+}
+
+// ❌ NEVER: Business logic in handlers
+```
+
+### 5.2 Middleware Chain Order
+
+```go
+// Order matters!
+r.Use(middleware.RequestID)       // 1. Request ID first
+r.Use(middleware.RateLimiter)     // 2. Rate limiting
+r.Use(middleware.Logger)          // 3. Logging
+r.Use(middleware.Recoverer)       // 4. Panic recovery
+r.Use(middleware.Metrics)         // 5. Metrics collection
+
+// Protected routes
+r.Route("/api/v1", func(r chi.Router) {
+    r.Use(middleware.TenantContext) // 6. Tenant context (X-Tenant-Id)
+    r.Use(middleware.Auth)          // 7. Authentication
+    // ... routes
+})
+```
+
+### 5.3 Tenant Middleware
+
+```go
+// Extract X-Tenant-Id header
+// Switch to tenant database connection
+
+func TenantMiddleware(dbManager *DBManager, corporateRepo CorporateRepository) func(http.Handler) http.Handler {
+    return func(next http.Handler) http.Handler {
+        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            tenantIDStr := r.Header.Get("X-Tenant-Id")
+            if tenantIDStr == "" {
+                respondError(w, http.StatusBadRequest, "X-Tenant-Id header required")
+                return
+            }
+            
+            tenantID, err := uuid.Parse(tenantIDStr)
+            if err != nil {
+                respondError(w, http.StatusBadRequest, "invalid tenant ID format")
+                return
+            }
+            
+            // Get corporate from landlord DB
+            corporate, err := corporateRepo.FindByID(r.Context(), tenantID)
+            if err != nil {
+                handleTenantError(w, err)
+                return
+            }
+            
+            // Get tenant DB pool
+            tenantPool, err := dbManager.GetTenantPool(r.Context(), corporate.Database)
+            if err != nil {
+                respondError(w, http.StatusServiceUnavailable, "tenant database unavailable")
+                return
+            }
+            
+            // Store in context
+            ctx := context.WithValue(r.Context(), TenantContextKey, &TenantContext{
+                TenantID:     tenantID,
+                DatabaseName: corporate.Database,
+                Pool:         tenantPool,
+            })
+            
+            next.ServeHTTP(w, r.WithContext(ctx))
+        })
+    }
+}
+```
+
+---
+
+## 6. SQL & sqlc Rules
+
+### 6.1 Query Naming Convention
+
+```sql
+-- Format: Verb + Entity + Condition
+-- name: GetTenantByID :one
+-- name: GetTenantByUUID :one
+-- name: ListTenantsByStatus :many
+-- name: CreateTenant :one
+-- name: UpdateTenant :exec
+-- name: DeleteTenant :exec
+-- name: CountTenantsByStatus :one
+-- name: ExistsTenantBySubdomain :one
+```
+
+### 6.2 Query Best Practices (High Performance & Scalability)
+
+#### 6.2.1 Column Selection
+
+```sql
+-- ✅ ALWAYS: Explicit columns (no SELECT *)
+-- Benefits: Better performance, schema stability, clear intent
+-- name: GetTenantByID :one
+SELECT id, uuid, name, subdomain, domain, is_active, created_at, updated_at
+FROM tenants
+WHERE id = $1 AND deleted_at IS NULL;
+
+-- ❌ NEVER: SELECT * 
+-- Problems: Performance issues, fragile to schema changes, unnecessary data transfer
+SELECT * FROM tenants WHERE id = $1;
+```
+
+#### 6.2.2 Pagination Strategies
+
+```sql
+-- ✅ PREFERRED: Offset pagination (for small-medium datasets, < 10K records)
+-- name: ListTenants :many
+SELECT id, uuid, name, subdomain, domain, is_active, created_at, updated_at
+FROM tenants
+WHERE deleted_at IS NULL
+ORDER BY created_at DESC
+LIMIT $1 OFFSET $2;  -- Limit: 10-100, reasonable offset
+
+-- ✅ PREFERRED: Cursor-based pagination (for large datasets, > 10K records)
+-- More efficient, consistent results, avoids OFFSET performance degradation
+-- name: ListTenantsByCursor :many
+SELECT id, uuid, name, subdomain, domain, is_active, created_at, updated_at
+FROM tenants
+WHERE deleted_at IS NULL
+  AND created_at < $1  -- Cursor: last seen created_at
+ORDER BY created_at DESC
+LIMIT $2;  -- Page size
+
+-- ✅ ALWAYS: Reasonable page size limits
+-- Default: 20-50 records per page
+-- Max: 100 records (configurable)
+-- ❌ NEVER: Unbounded queries without LIMIT
+```
+
+#### 6.2.3 Index Usage & Query Optimization
+
+```sql
+-- ✅ ALWAYS: Ensure WHERE clauses use indexed columns
+-- Primary key (id) is automatically indexed
+-- name: GetTenantByID :one
+SELECT id, uuid, name, subdomain, domain, is_active, created_at, updated_at
+FROM tenants
+WHERE id = $1 AND deleted_at IS NULL;  -- Uses primary key index
+
+-- ✅ Create indexes for frequently queried columns
+-- In schema file, add:
+-- CREATE INDEX idx_tenants_uuid ON tenants(uuid) WHERE deleted_at IS NULL;
+-- CREATE INDEX idx_tenants_subdomain ON tenants(subdomain) WHERE deleted_at IS NULL;
+-- CREATE INDEX idx_tenants_created_at ON tenants(created_at DESC) WHERE deleted_at IS NULL;
+-- CREATE UNIQUE INDEX idx_tenants_subdomain_unique ON tenants(subdomain) WHERE deleted_at IS NULL;
+
+-- ✅ Use EXISTS for existence checks (faster than COUNT)
+-- name: ExistsTenantBySubdomain :one
+SELECT EXISTS(
+    SELECT 1 FROM tenants 
+    WHERE subdomain = $1 AND deleted_at IS NULL
+) as exists;
+
+-- ❌ AVOID: COUNT for existence checks (full scan)
+-- SELECT COUNT(*) FROM tenants WHERE subdomain = $1;  -- Slow!
+
+-- ✅ Use indexed columns in WHERE clauses
+-- name: ListTenantsByStatus :many
+SELECT id, uuid, name, subdomain, domain, is_active, created_at, updated_at
+FROM tenants
+WHERE is_active = $1  -- Should have index if frequently queried
+  AND deleted_at IS NULL
+ORDER BY created_at DESC
+LIMIT $2 OFFSET $3;
+```
+
+#### 6.2.4 Soft Delete Pattern
+
+```sql
+-- ✅ ALWAYS: Check soft delete in WHERE clause
+-- Include deleted_at IS NULL in all SELECT queries
+-- name: GetTenantByID :one
+SELECT id, uuid, name, subdomain, domain, is_active, created_at, updated_at
+FROM tenants
+WHERE id = $1 AND deleted_at IS NULL;  -- Critical for data integrity
+
+-- ✅ Consider partial indexes for performance
+-- CREATE INDEX idx_tenants_active ON tenants(id) WHERE deleted_at IS NULL;
+```
+
+#### 6.2.5 Query Performance Optimization
+
+```sql
+-- ✅ AVOID: Functions in WHERE clauses (prevents index usage)
+-- ❌ BAD: WHERE LOWER(name) = $1  -- Can't use index on name
+-- ✅ GOOD: Store normalized data, or use expression index
+-- CREATE INDEX idx_tenants_name_lower ON tenants(LOWER(name));
+
+-- ✅ AVOID: Multiple OR conditions (use IN or UNION instead)
+-- ❌ BAD: WHERE status = 'active' OR status = 'pending' OR status = 'approved'
+-- ✅ GOOD: WHERE status IN ('active', 'pending', 'approved')
+
+-- ✅ Use appropriate JOIN types
+-- INNER JOIN: When both sides must exist
+-- LEFT JOIN: When left side must exist, right optional
+-- Avoid unnecessary JOINs
+
+-- ✅ Use DISTINCT sparingly (expensive operation)
+-- Only when absolutely necessary
+-- Consider if duplicate prevention can be done in application layer
+```
+
+#### 6.2.6 Batch Operations
+
+```sql
+-- ✅ Use batch operations for multiple inserts/updates
+-- name: CreateTenants :copyfrom
+-- Use pgx CopyFrom for bulk inserts (much faster than individual INSERTs)
+
+-- ✅ Use transaction for multiple related operations
+-- Ensures consistency and better performance
+-- Example in code:
+-- tx.Begin()
+--   tx.Exec("INSERT INTO tenants ...")
+--   tx.Exec("INSERT INTO tenant_settings ...")
+-- tx.Commit()
+
+-- ✅ Use UPDATE with WHERE to update multiple rows
+-- name: UpdateTenantsStatus :exec
+UPDATE tenants
+SET is_active = $1, updated_at = NOW()
+WHERE id = ANY($2::int[])  -- Array parameter
+  AND deleted_at IS NULL;
+```
+
+#### 6.2.7 Query Analysis & Monitoring
+
+```sql
+-- ✅ Use EXPLAIN ANALYZE for query optimization
+-- Run EXPLAIN ANALYZE before committing slow queries
+-- Look for: Seq Scan (bad), Index Scan (good), Index Only Scan (best)
+
+-- ✅ Monitor slow queries
+-- Set log_min_duration_statement in PostgreSQL
+-- Review and optimize queries taking > 100ms
+
+-- ✅ Use query timeouts in application
+-- Set statement_timeout per query if needed
+-- Prevent runaway queries from blocking connections
+```
+
+#### 6.2.8 Prepared Statements (sqlc Automatic)
+
+```sql
+-- ✅ sqlc automatically generates prepared statements
+-- All queries are prepared by default (emit_prepared_queries: true)
+-- Benefits: Parse once, execute many times, SQL injection protection
+
+-- ✅ Use parameterized queries (automatic with sqlc)
+-- ❌ NEVER: String concatenation for SQL
+-- ❌ BAD: fmt.Sprintf("SELECT * FROM tenants WHERE id = %s", id)
+-- ✅ GOOD: sqlc handles parameters: WHERE id = $1
+```
+
+#### 6.2.9 N+1 Query Prevention
+
+```sql
+-- ❌ AVOID: N+1 queries pattern
+-- Bad: Loop and query individual records
+-- for tenantID in tenantIDs {
+--     tenant := query.GetTenantByID(tenantID)  // N queries!
+-- }
+
+-- ✅ Use: Batch queries or JOIN
+-- name: GetTenantsByIDs :many
+SELECT id, uuid, name, subdomain, domain, is_active, created_at, updated_at
+FROM tenants
+WHERE id = ANY($1::int[])  -- Array parameter
+  AND deleted_at IS NULL;
+
+-- ✅ Use JOIN when related data needed
+-- name: GetTenantsWithUsers :many
+SELECT 
+    t.id, t.uuid, t.name, t.subdomain,
+    u.id as user_id, u.name as user_name
+FROM tenants t
+INNER JOIN tenant_users tu ON t.id = tu.tenant_id
+INNER JOIN users u ON tu.user_id = u.id
+WHERE t.deleted_at IS NULL
+  AND u.deleted_at IS NULL;
+```
+
+#### 6.2.10 Query Checklist
+
+```
+Before committing any SQL query, verify:
+
+□ Uses explicit columns (no SELECT *)
+□ Has pagination (LIMIT) if returning multiple rows
+□ Checks soft delete (deleted_at IS NULL)
+□ Uses indexed columns in WHERE clause
+□ Uses EXISTS instead of COUNT for existence checks
+□ Avoids functions in WHERE clauses
+□ Uses appropriate JOIN types
+□ Has EXPLAIN ANALYZE reviewed for large datasets
+□ No N+1 query patterns
+□ Uses batch operations for bulk inserts/updates
+□ Query time < 50ms under normal load (target)
+```
+
+#### 6.2.11 Performance Targets
+
+```
+Query Performance Targets:
+- Simple lookup (by primary key): < 1ms
+- Indexed lookup: < 5ms
+- Paginated list (20 records): < 10ms
+- Complex JOIN query: < 50ms
+- Batch insert (100 records): < 100ms
+
+If query exceeds target:
+1. Review EXPLAIN ANALYZE
+2. Check index usage
+3. Consider denormalization
+4. Add appropriate indexes
+5. Consider caching frequently accessed data
+```
+
+### 6.3 sqlc Configuration
+
+```yaml
+# sqlc.yaml
+version: "2"
+sql:
+  # Landlord database
+  - engine: "postgresql"
+    queries: "sqlc/queries/landlord"
+    schema: "sqlc/schema/landlord"
+    gen:
+      go:
+        package: "landlord"
+        out: "internal/infrastructure/persistence/postgres/queries/landlord"
+        sql_package: "pgx/v5"
+        emit_interface: true
+        emit_json_tags: true
+        emit_prepared_queries: true
+        emit_empty_slices: true
+  
+  # Tenant database
+  - engine: "postgresql"
+    queries: "sqlc/queries/tenant"
+    schema: "sqlc/schema/tenant"
+    gen:
+      go:
+        package: "tenant"
+        out: "internal/infrastructure/persistence/postgres/queries/tenant"
+        sql_package: "pgx/v5"
+        emit_interface: true
+        emit_json_tags: true
+        emit_prepared_queries: true
+        emit_empty_slices: true
+```
+
+---
+
+## 7. Error Handling Rules
+
+### 7.1 Error Wrapping
+
+```go
+// ✅ ALWAYS: Wrap errors with context
+if err != nil {
+    return nil, fmt.Errorf("get tenant by id %d: %w", id, err)
+}
+
+// ❌ NEVER: Return bare error without context
+if err != nil {
+    return nil, err
+}
+
+// ❌ NEVER: Ignore errors
+result, _ := doSomething()  // BAD!
+```
+
+### 7.2 Error Checking
+
+```go
+// ✅ ALWAYS: Check errors immediately
+result, err := doSomething()
+if err != nil {
+    return fmt.Errorf("do something: %w", err)
+}
+
+// ✅ Use errors.Is for error comparison
+if errors.Is(err, pgx.ErrNoRows) {
+    return nil, tenant.ErrTenantNotFound
+}
+
+// ✅ Use errors.As for error type assertion
+var pgErr *pgconn.PgError
+if errors.As(err, &pgErr) {
+    // Handle specific PostgreSQL error
+}
+```
+
+### 7.3 HTTP Error Responses
+
+```go
+// Consistent error response format
+type ErrorResponse struct {
+    Error   string `json:"error"`
+    Code    string `json:"code,omitempty"`
+    Details any    `json:"details,omitempty"`
+}
+
+func respondError(w http.ResponseWriter, status int, message string) {
+    respondJSON(w, status, ErrorResponse{Error: message})
+}
+```
+
+---
+
+## 8. Testing Rules
+
+### 8.1 TDD Workflow
+
+```
+1. RED:    Write failing test first
+2. GREEN:  Write minimal code to pass
+3. REFACTOR: Improve while keeping tests green
+```
+
+### 8.2 Test Structure
+
+```go
+func TestTenant_Activate(t *testing.T) {
+    tests := []struct {
+        name    string
+        tenant  *Tenant
+        wantErr bool
+        errMsg  string
+    }{
+        {
+            name:    "successful activation",
+            tenant:  &Tenant{IsActive: false},
+            wantErr: false,
+        },
+        {
+            name:    "already active returns error",
+            tenant:  &Tenant{IsActive: true},
+            wantErr: true,
+            errMsg:  "tenant is already active",
+        },
+    }
+    
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            err := tt.tenant.Activate()
+            
+            if (err != nil) != tt.wantErr {
+                t.Errorf("Activate() error = %v, wantErr %v", err, tt.wantErr)
+            }
+            if tt.wantErr && err.Error() != tt.errMsg {
+                t.Errorf("Activate() error = %v, want %v", err.Error(), tt.errMsg)
+            }
+        })
+    }
+}
+```
+
+### 8.3 Test File Location
+
+```
+package/
+├── entity.go
+├── entity_test.go      # Unit tests same package
+├── repository.go
+└── repository_test.go
+
+tests/
+└── integration/
+    └── tenant_test.go  # Integration tests separate
+```
+
+---
+
+## 9. Code Style Rules
+
+### 9.1 Naming Conventions
+
+```go
+// Package names: lowercase, single word
+package tenant
+package user
+package repository
+
+// Exported: PascalCase
+type TenantRepository interface {}
+func NewTenant() {}
+
+// Unexported: camelCase
+type postgresTenantRepository struct {}
+func mapRowToTenant() {}
+
+// Constants: PascalCase for exported
+const MaxSubdomainLength = 63
+const defaultTimeout = 30 * time.Second
+
+// Interface naming: verb-er or descriptive
+type Reader interface {}
+type TenantRepository interface {}
+```
+
+### 9.2 Function Design
+
+```go
+// ✅ Early returns (reduce nesting)
+func (t *Tenant) Activate() error {
+    if t.IsActive {
+        return ErrTenantAlreadyActive
+    }
+    
+    t.IsActive = true
+    return nil
+}
+
+// ❌ AVOID: Deep nesting
+func (t *Tenant) Activate() error {
+    if !t.IsActive {
+        t.IsActive = true
+        return nil
+    } else {
+        return ErrTenantAlreadyActive
+    }
+}
+
+// ✅ Max 3-4 parameters, use struct if more
+func NewTenant(name, subdomain, domain string) (*Tenant, error)
+
+// ❌ AVOID: Too many parameters
+func NewTenant(name, subdomain, domain, description, logo, address string) (*Tenant, error)
+```
+
+### 9.3 Context Usage
+
+```go
+// ✅ Context as first parameter
+func (r *repo) FindByID(ctx context.Context, id uint) (*Tenant, error)
+
+// ✅ Pass context through
+func (s *Service) GetTenant(ctx context.Context, id uint) (*TenantDTO, error) {
+    tenant, err := s.repo.FindByID(ctx, id)
+    // ...
+}
+
+// ❌ NEVER: Store context in struct
+type BadService struct {
+    ctx context.Context  // BAD!
+}
+```
+
+---
+
+## 9.4 Idiomatic Go Rules (COMPREHENSIVE)
+
+Idiomatic Go follows community-established patterns and conventions. These rules ensure code is maintainable, readable, and follows Go's philosophy.
+
+### 9.4.1 Error Handling Patterns
+
+```go
+// ✅ ALWAYS: Return error as last return value
+func GetTenant(ctx context.Context, id uint) (*Tenant, error)
+
+// ✅ Use errors.Is for error comparison
+if errors.Is(err, pgx.ErrNoRows) {
+    return nil, ErrTenantNotFound
+}
+
+// ✅ Use errors.As for error type assertion
+var pgErr *pgconn.PgError
+if errors.As(err, &pgErr) {
+    if pgErr.Code == "23505" {  // Unique violation
+        return nil, ErrDuplicateSubdomain
+    }
+}
+
+// ✅ Wrap errors with context (Go 1.13+)
+if err != nil {
+    return nil, fmt.Errorf("get tenant by id %d: %w", id, err)
+}
+
+// ✅ Use sentinel errors for domain errors
+var (
+    ErrTenantNotFound      = errors.New("tenant not found")
+    ErrInvalidSubdomain    = errors.New("invalid subdomain")
+)
+
+// ✅ Use structured errors for complex error cases
+type ValidationError struct {
+    Field   string
+    Message string
+}
+
+func (e *ValidationError) Error() string {
+    return fmt.Sprintf("validation error on field %s: %s", e.Field, e.Message)
+}
+
+// ❌ AVOID: Ignoring errors
+result, _ := doSomething()  // BAD - error ignored
+
+// ❌ AVOID: Using panic for normal error conditions
+// Panic only for truly unrecoverable situations
+```
+
+### 9.4.2 Zero Values Usage
+
+```go
+// ✅ Leverage zero values
+var buffer bytes.Buffer  // Zero value is ready to use
+var mu sync.Mutex        // Zero value is unlocked mutex
+var wg sync.WaitGroup    // Zero value is ready to use
+
+// ✅ Use zero values in struct initialization
+type Tenant struct {
+    ID        uint
+    UUID      uuid.UUID
+    IsActive  bool    // false by default - good!
+    CreatedAt time.Time  // Zero value indicates "not set"
+}
+
+// ✅ Check for zero values
+if tenant.CreatedAt.IsZero() {
+    tenant.CreatedAt = time.Now()
+}
+
+// ✅ Return zero value when appropriate
+func FindTenant(id uint) (*Tenant, error) {
+    // If not found, return nil (zero value for pointer)
+    return nil, ErrTenantNotFound
+}
+
+// ❌ AVOID: Unnecessary initialization
+var buffer bytes.Buffer{}  // BAD - zero value is enough
+```
+
+### 9.4.3 Interface Design (Small Interfaces)
+
+```go
+// ✅ PREFERRED: Small, focused interfaces
+type Reader interface {
+    Read(p []byte) (n int, err error)
+}
+
+type Writer interface {
+    Write(p []byte) (n int, err error)
+}
+
+// ✅ Compose interfaces when needed
+type ReadWriter interface {
+    Reader
+    Writer
+}
+
+// ✅ Use interfaces for abstraction, not for every type
+// Good: Repository interface for testability
+type TenantRepository interface {
+    FindByID(ctx context.Context, id uint) (*Tenant, error)
+}
+
+// ❌ AVOID: Over-engineering with unnecessary interfaces
+// Don't create interfaces that have only one implementation
+
+// ✅ Accept interfaces, return concrete types
+func ProcessData(r io.Reader) (*Result, error) {
+    // Accept interface (flexible)
+}
+
+func NewTenantService(repo TenantRepository) *TenantService {
+    // Return concrete type (clear what you get)
+}
+
+// ❌ AVOID: Returning interfaces when not necessary
+func NewService() TenantRepository {  // BAD - return concrete type
+    return &tenantService{}
+}
+```
+
+### 9.4.4 Nil Checks and Safe Access
+
+```go
+// ✅ ALWAYS: Check for nil pointers before dereferencing
+func (s *Service) GetTenant(id uint) (*Tenant, error) {
+    if s == nil {
+        return nil, errors.New("service is nil")
+    }
+    // ... use s
+}
+
+// ✅ Check for nil before calling methods
+var tenant *Tenant
+if tenant != nil {
+    tenant.Activate()  // Safe
+}
+
+// ✅ Use nil checks for optional dependencies
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+    if h.logger != nil {
+        h.logger.Info("request received")
+    }
+}
+
+// ✅ Safe map access
+m := make(map[string]int)
+value, ok := m["key"]  // Check ok before using value
+if ok {
+    // Use value
+}
+
+// ✅ Safe channel receive
+select {
+case value := <-ch:
+    // Process value
+case <-ctx.Done():
+    return ctx.Err()
+}
+
+// ❌ AVOID: Assuming pointer is non-nil
+func BadFunc(t *Tenant) {
+    t.Activate()  // BAD - might panic if t is nil
+}
+```
+
+### 9.4.5 Type Assertions and Type Switches
+
+```go
+// ✅ Use type assertion with "ok" check
+value, ok := interfaceVar.(string)
+if !ok {
+    return errors.New("not a string")
+}
+// Use value
+
+// ✅ Use type switch for multiple types
+switch v := interfaceVar.(type) {
+case string:
+    fmt.Println("string:", v)
+case int:
+    fmt.Println("int:", v)
+default:
+    fmt.Println("unknown type")
+}
+
+// ✅ Use errors.As for error type assertion (preferred)
+var domainErr *DomainError
+if errors.As(err, &domainErr) {
+    // Handle domain error
+}
+```
+
+### 9.4.6 Receiver Names and Types
+
+```go
+// ✅ Use short, consistent receiver names
+func (t *Tenant) Activate() error { }     // t for Tenant
+func (r *Repository) FindByID() { }      // r for Repository
+func (s *Service) CreateTenant() { }     // s for Service
+
+// ✅ Use pointer receivers for:
+// - Methods that modify the receiver
+// - Large structs (avoid copying)
+// - Consistency if any method uses pointer receiver
+func (t *Tenant) Activate() error {
+    t.IsActive = true  // Modifies receiver
+    return nil
+}
+
+// ✅ Use value receivers for:
+// - Small structs (cheap to copy)
+// - Methods that don't modify receiver
+// - Immutable types
+func (s Subdomain) Value() string {
+    return s.value  // Doesn't modify, small struct
+}
+
+// ✅ Keep receiver types consistent
+// If any method uses pointer receiver, all should use pointer
+type Tenant struct { }
+
+func (t *Tenant) Activate() error { }
+func (t *Tenant) Deactivate() error { }  // Consistent
+```
+
+### 9.4.7 Goroutines and Channels
+
+```go
+// ✅ ALWAYS: Use context for cancellation
+func worker(ctx context.Context, ch <-chan Task) {
+    for {
+        select {
+        case task := <-ch:
+            process(task)
+        case <-ctx.Done():
+            return  // Graceful shutdown
+        }
+    }
+}
+
+// ✅ ALWAYS: Handle goroutine lifecycle
+func (s *Service) Start(ctx context.Context) {
+    go s.backgroundWorker(ctx)  // Track this goroutine
+}
+
+// ✅ Use buffered channels when appropriate
+ch := make(chan Task, 100)  // Buffered for async processing
+
+// ✅ Close channels from sender side only
+// Close indicates no more values will be sent
+
+// ✅ Use channel direction constraints
+func process(in <-chan Task, out chan<- Result) {  // Read-only, write-only
+    // ...
+}
+
+// ✅ ALWAYS: Use WaitGroup or sync primitives for coordination
+var wg sync.WaitGroup
+for i := 0; i < 10; i++ {
+    wg.Add(1)
+    go func(i int) {
+        defer wg.Done()
+        work(i)
+    }(i)
+}
+wg.Wait()
+
+// ❌ AVOID: Goroutine leaks
+// Always have exit condition
+// Use context cancellation
+// Don't create goroutines without tracking
+
+// ❌ AVOID: Closing channel multiple times
+// Use sync.Once or ensure single closer
+```
+
+### 9.4.8 Defer Patterns
+
+```go
+// ✅ Use defer for cleanup (files, mutexes, etc.)
+func ReadFile(filename string) error {
+    f, err := os.Open(filename)
+    if err != nil {
+        return err
+    }
+    defer f.Close()  // Always closes, even on error
+    // ... use f
+}
+
+// ✅ Defer in order (LIFO - Last In First Out)
+defer unlock()      // Executed last
+defer close()       // Executed second
+defer cleanup()     // Executed first
+
+// ✅ Use named return values with defer for error modification
+func Process() (err error) {
+    defer func() {
+        if err != nil {
+            err = fmt.Errorf("process failed: %w", err)
+        }
+    }()
+    // ...
+}
+
+// ✅ Defer for mutex unlocking
+func (s *Service) method() {
+    s.mu.Lock()
+    defer s.mu.Unlock()
+    // ... critical section
+}
+
+// ❌ AVOID: Defer in loops (potential resource leak)
+// Use function scope instead
+for _, file := range files {
+    func(f string) {
+        file, _ := os.Open(f)
+        defer file.Close()  // OK - function scope
+        // ...
+    }(file)
+}
+```
+
+### 9.4.9 Variable Shadowing Prevention
+
+```go
+// ✅ Use different variable names
+err := doSomething()
+if err != nil {
+    return err
+}
+result, err := doAnother()  // OK - reusing err
+if err != nil {
+    return err
+}
+
+// ❌ AVOID: Shadowing package-level variables
+var config *Config  // Package level
+
+func Process() error {
+    config, err := loadConfig()  // BAD - shadows package variable
+    // ...
+}
+
+// ✅ Use explicit assignment or different name
+func Process() error {
+    cfg, err := loadConfig()  // Good - different name
+    config = cfg
+    // ...
+}
+```
+
+### 9.4.10 Range Loops and Maps
+
+```go
+// ✅ Range over slices/arrays
+for i, v := range items {
+    // i is index, v is value
+}
+
+// ✅ Ignore index when not needed
+for _, item := range items {
+    process(item)
+}
+
+// ✅ Range over maps (order is random)
+for key, value := range m {
+    // Order not guaranteed
+}
+
+// ✅ Check existence when ranging maps
+for key, value := range m {
+    if !ok {
+        continue  // Skip invalid entries
+    }
+}
+
+// ✅ Modify slice while ranging (use index)
+items := []int{1, 2, 3}
+for i := range items {
+    items[i] *= 2  // Safe modification
+}
+
+// ❌ AVOID: Modifying map while ranging
+for k, v := range m {
+    delete(m, k)  // BAD - undefined behavior
+}
+```
+
+### 9.4.11 Package Organization
+
+```go
+// ✅ One package per directory
+// package tenant (in tenant/ directory)
+
+// ✅ Keep packages focused and cohesive
+// tenant package handles tenant domain logic only
+
+// ✅ Export only what's necessary
+// Unexported names start with lowercase
+type tenant struct { }  // Unexported
+
+// ✅ Use package-level functions for convenience
+func NewTenant(name string) *Tenant { }
+
+// ✅ Group related exports together
+// Entities, repositories, services in same package
+
+// ❌ AVOID: Package names that conflict with standard library
+package strings  // BAD - conflicts with stdlib
+
+// ✅ Use descriptive package names
+package tenantmanagement  // Good
+// or
+package tenant  // Even better - concise
+```
+
+### 9.4.12 Constants and Iota
+
+```go
+// ✅ Use constants for magic numbers/strings
+const (
+    MaxSubdomainLength = 63
+    DefaultPageSize    = 20
+    MaxPageSize        = 100
+)
+
+// ✅ Use iota for enum-like constants
+type Status int
+
+const (
+    StatusActive Status = iota
+    StatusInactive
+    StatusPending
+    StatusDeleted
+)
+
+// ✅ Use iota with expressions
+const (
+    _ = iota  // Skip first value
+    KB = 1 << (10 * iota)
+    MB
+    GB
+)
+```
+
+### 9.4.13 Struct Tags and JSON
+
+```go
+// ✅ Use struct tags for JSON serialization
+type TenantDTO struct {
+    ID        uint      `json:"id"`
+    UUID      string    `json:"uuid"`
+    Name      string    `json:"name"`
+    IsActive  bool      `json:"is_active"`
+    CreatedAt time.Time `json:"created_at"`
+}
+
+// ✅ Use omitempty for optional fields
+type CreateTenantRequest struct {
+    Name      string `json:"name"`
+    Subdomain string `json:"subdomain"`
+    Logo      string `json:"logo,omitempty"`  // Omit if empty
+}
+
+// ✅ Use pointer for nullable fields
+type UpdateTenantRequest struct {
+    Name *string `json:"name,omitempty"`  // Can distinguish nil vs empty
+}
+
+// ✅ Use validate tags when using validation library
+type CreateTenantDTO struct {
+    Name      string `json:"name" validate:"required,min=3,max=100"`
+    Subdomain string `json:"subdomain" validate:"required,alphanum,min=3,max=63"`
+}
+```
+
+### 9.4.14 Composition over Inheritance
+
+```go
+// ✅ Use embedding for composition
+type AggregateRoot struct {
+    domainEvents []DomainEvent
+    updatedAt    time.Time
+}
+
+type Tenant struct {
+    AggregateRoot  // Embedded, not inherited
+    ID             uint
+    Name           string
+}
+
+// ✅ Access embedded fields/methods directly
+tenant := &Tenant{}
+tenant.AddDomainEvent(event)  // Method from AggregateRoot
+tenant.ID = 1                 // Field from Tenant
+
+// ✅ Override embedded methods if needed
+func (t *Tenant) AddDomainEvent(event DomainEvent) {
+    // Custom implementation
+    t.AggregateRoot.AddDomainEvent(event)  // Call original if needed
+}
+```
+
+### 9.4.15 String Formatting
+
+```go
+// ✅ Use fmt.Sprintf for string formatting
+msg := fmt.Sprintf("Tenant %s created with ID %d", name, id)
+
+// ✅ Use fmt.Errorf for error messages
+return fmt.Errorf("failed to create tenant: %w", err)
+
+// ✅ Use strings.Builder for multiple concatenations
+var b strings.Builder
+b.WriteString("prefix")
+b.WriteString(name)
+b.WriteString("suffix")
+result := b.String()
+
+// ❌ AVOID: String concatenation with +
+// Use strings.Builder for loops or multiple operations
+```
+
+### 9.4.16 Slices and Arrays
+
+```go
+// ✅ Use slices (not arrays) for dynamic collections
+items := []string{"a", "b", "c"}
+
+// ✅ Pre-allocate slice capacity when size is known
+items := make([]string, 0, 100)  // Length 0, capacity 100
+
+// ✅ Use append for adding to slices
+items = append(items, "d")
+
+// ✅ Check slice length before accessing
+if len(items) > 0 {
+    first := items[0]
+}
+
+// ✅ Use copy for slice copying
+dest := make([]string, len(src))
+copy(dest, src)
+```
+
+### 9.4.17 Idiomatic Go Checklist
+
+```
+Before committing code, verify:
+
+□ Error handling follows idiomatic patterns (errors.Is, errors.As, wrapping)
+□ Zero values are leveraged appropriately
+□ Interfaces are small and focused
+□ Accept interfaces, return concrete types (where appropriate)
+□ Nil checks are performed before dereferencing
+□ Receiver names are short and consistent (t, r, s)
+□ Pointer vs value receivers chosen correctly
+□ Goroutines have exit conditions and context cancellation
+□ Channels are closed properly (sender side)
+□ Defer is used for cleanup
+□ No variable shadowing issues
+□ Range loops handle maps/slices correctly
+□ Constants used instead of magic numbers
+□ Struct tags used for JSON/serialization
+□ Composition used over inheritance
+□ No unnecessary abstractions
+```
+
+### 9.4.18 Common Idiomatic Patterns
+
+```go
+// Pattern 1: Constructor functions
+func NewTenant(name, subdomain string) (*Tenant, error) {
+    // Validation and initialization
+    return &Tenant{...}, nil
+}
+
+// Pattern 2: Option functions for flexible constructors
+type TenantOption func(*Tenant)
+
+func WithLogo(logo string) TenantOption {
+    return func(t *Tenant) {
+        t.Logo = logo
+    }
+}
+
+func NewTenantWithOptions(name string, opts ...TenantOption) *Tenant {
+    t := &Tenant{Name: name}
+    for _, opt := range opts {
+        opt(t)
+    }
+    return t
+}
+
+// Pattern 3: Functional options
+tenant := NewTenantWithOptions("Acme",
+    WithLogo("logo.png"),
+    WithDescription("Description"),
+)
+
+// Pattern 4: Builder pattern (when appropriate)
+type TenantBuilder struct {
+    tenant *Tenant
+}
+
+func NewTenantBuilder() *TenantBuilder {
+    return &TenantBuilder{tenant: &Tenant{}}
+}
+
+func (b *TenantBuilder) WithName(name string) *TenantBuilder {
+    b.tenant.Name = name
+    return b
+}
+
+func (b *TenantBuilder) Build() (*Tenant, error) {
+    // Validation
+    return b.tenant, nil
+}
+```
+
+---
+
+## 10. Connection Pool Rules (CRITICAL)
+
+### 10.1 Pool Configuration
+
+```go
+// ⚠️ PostgreSQL default max_connections = 100 (GLOBAL for entire instance!)
+// All databases (landlord + tenants) sharing single instance
+
+// For max_connections = 100 (default):
+const (
+    LandlordMaxConns     = 20  // Landlord pool
+    TenantMaxConns       = 3   // Per tenant (VERY SMALL!)
+    GlobalMaxTotalConns  = 80  // Total limit (buffer 20)
+    GlobalMaxTenantPools = 20  // Max active tenant pools
+)
+
+// For max_connections = 200 (production):
+const (
+    LandlordMaxConns     = 30
+    TenantMaxConns       = 3
+    GlobalMaxTotalConns  = 180
+    GlobalMaxTenantPools = 50
+)
+```
+
+### 10.2 Pool Lifecycle
+
+```go
+// ✅ Auto-cleanup unused tenant pools (30 min idle)
+// ✅ Track lastUsed for each pool
+// ✅ Graceful shutdown - close all pools
+// ✅ Monitor connection usage
+
+func (dm *DBManager) cleanupUnusedPools() {
+    ticker := time.NewTicker(5 * time.Minute)
+    for range ticker.C {
+        dm.mu.Lock()
+        for dbName, poolInfo := range dm.tenantPools {
+            if time.Since(poolInfo.lastUsed) > 30*time.Minute {
+                poolInfo.pool.Close()
+                delete(dm.tenantPools, dbName)
+            }
+        }
+        dm.mu.Unlock()
+    }
+}
+```
+
+---
+
+## 11. Logging Rules
+
+### 11.1 Structured Logging (zerolog)
+
+```go
+// ✅ Use structured logging with context
+log.Info().
+    Str("request_id", requestID).
+    Str("tenant_id", tenantID.String()).
+    Str("user_id", userID).
+    Str("method", r.Method).
+    Str("path", r.URL.Path).
+    Int("status", status).
+    Dur("latency", latency).
+    Msg("request completed")
+
+// ❌ NEVER: Unstructured logging
+log.Println("Request completed for tenant " + tenantID)
+```
+
+### 11.2 Log Levels
+
+```go
+log.Debug()  // Development debugging
+log.Info()   // Normal operations
+log.Warn()   // Potential issues
+log.Error()  // Errors that need attention
+log.Fatal()  // Application cannot continue (avoid in handlers)
+```
+
+### 11.3 Context Fields
+
+```go
+// Always include these fields when available:
+// - request_id
+// - tenant_id
+// - user_id
+// - method, path (for HTTP)
+// - latency (for performance)
+// - error (for errors)
+```
+
+---
+
+## 12. Resilience Rules
+
+### 12.1 Circuit Breaker
+
+```go
+// Per-tenant database circuit breaker
+// States: CLOSED → OPEN → HALF-OPEN → CLOSED
+
+const (
+    CircuitBreakerFailureThreshold = 5   // Open after 5 failures
+    CircuitBreakerSuccessThreshold = 2   // Close after 2 successes
+    CircuitBreakerTimeout          = 30 * time.Second
+)
+```
+
+### 12.2 Rate Limiting
+
+```go
+// Hybrid rate limiting: Per-Tenant + Per-User
+// - Layer 1 (Per-Tenant): Isolation between tenants
+// - Layer 2 (Per-User): Fair distribution within tenant
+
+const (
+    RateLimitTenantDefault     = 500   // req/s normal
+    RateLimitTenantAssessment  = 5000  // req/s assessment mode
+    RateLimitUserPerSecond     = 20    // req/s per user
+    RateLimitUserBurst         = 50
+)
+```
+
+### 12.3 Graceful Shutdown
+
+```go
+// Shutdown sequence:
+// 1. Stop accepting new requests
+// 2. Wait for in-flight requests (max 30s)
+// 3. Close HTTP server
+// 4. Close database connections (max 10s)
+// 5. Exit
+
+const (
+    ShutdownGracePeriod = 30 * time.Second
+    ShutdownDBTimeout   = 10 * time.Second
+    ShutdownMaxTime     = 60 * time.Second
+)
+```
+
+---
+
+## 13. Security Rules
+
+### 13.1 Input Validation
+
+```go
+// ✅ ALWAYS validate all inputs
+// ✅ Use validation in DTOs
+// ✅ Sanitize user input
+
+func (dto *CreateTenantDTO) Validate() error {
+    if len(dto.Name) < 3 || len(dto.Name) > 100 {
+        return errors.New("name must be between 3 and 100 characters")
+    }
+    if !isValidSubdomain(dto.Subdomain) {
+        return errors.New("invalid subdomain format")
+    }
+    return nil
+}
+```
+
+### 13.2 SQL Injection Prevention
+
+```go
+// ✅ sqlc automatically uses prepared statements
+// ✅ NEVER use string concatenation for SQL
+// ❌ NEVER: fmt.Sprintf("SELECT * FROM users WHERE id = %s", id)
+```
+
+### 13.3 Tenant Isolation
+
+```go
+// ✅ ALWAYS verify tenant access
+// ✅ Separate database per tenant
+// ✅ X-Tenant-Id header validation
+// ❌ NEVER: Allow cross-tenant data access
+```
+
+---
+
+## 14. File Structure Template
+
+### 14.1 Domain Entity
+
+```go
+// internal/domain/tenant/entity.go
+package tenant
+
+import (
+    "time"
+    
+    "github.com/google/uuid"
+    "go-multitenant/internal/domain/shared"
+)
+
+type Tenant struct {
+    shared.AggregateRoot
+    ID        uint
+    UUID      uuid.UUID
+    Name      string
+    Subdomain Subdomain
+    Domain    Domain
+    IsActive  bool
+    CreatedAt time.Time
+    UpdatedAt time.Time
+}
+
+// Constructor with validation
+func NewTenant(name, subdomain, domain string) (*Tenant, error) {
+    // ...
+}
+
+// Business methods
+func (t *Tenant) Activate() error {
+    // ...
+}
+
+func (t *Tenant) Deactivate() error {
+    // ...
+}
+```
+
+### 14.2 Repository Interface
+
+```go
+// internal/domain/tenant/repository.go
+package tenant
+
+import (
+    "context"
+    
+    "github.com/google/uuid"
+)
+
+type TenantRepository interface {
+    Save(ctx context.Context, tenant *Tenant) error
+    FindByID(ctx context.Context, id uint) (*Tenant, error)
+    FindByUUID(ctx context.Context, uuid uuid.UUID) (*Tenant, error)
+    FindBySubdomain(ctx context.Context, subdomain string) (*Tenant, error)
+    List(ctx context.Context, limit, offset int) ([]*Tenant, error)
+    ExistsBySubdomain(ctx context.Context, subdomain string) (bool, error)
+}
+```
+
+### 14.3 Application Service
+
+```go
+// internal/application/tenant/service.go
+package tenant
+
+import (
+    "context"
+    
+    domain "go-multitenant/internal/domain/tenant"
+)
+
+type Service struct {
+    repo      domain.TenantRepository
+    domainSvc domain.DomainService
+    eventBus  EventBus
+}
+
+func NewService(repo domain.TenantRepository, domainSvc domain.DomainService, eventBus EventBus) *Service {
+    return &Service{
+        repo:      repo,
+        domainSvc: domainSvc,
+        eventBus:  eventBus,
+    }
+}
+
+func (s *Service) CreateTenant(ctx context.Context, dto CreateTenantDTO) (*TenantDTO, error) {
+    // ...
+}
+```
+
+---
+
+## 15. Commands Reference
+
+```bash
+# Development
+make run              # Run application
+make test             # Run all tests
+make lint             # Run linter
+make sqlc-generate    # Generate sqlc code
+make build            # Build binary
+
+# Database
+make db-status        # Check connection
+make db-migrate       # Run migrations (future)
+
+# Testing
+go test ./...                        # All tests
+go test -v ./internal/domain/...     # Domain tests
+go test -tags=integration ./tests/... # Integration tests
+ginkgo features/                      # BDD tests
+
+# Code quality
+golangci-lint run
+go fmt ./...
+go vet ./...
+```
+
+---
+
+## 16. Quick Reference
+
+### Must Do ✅
+- Write tests first (TDD)
+- Use context.Context as first parameter
+- Wrap errors with context
+- Use sqlc for database queries
+- Keep handlers thin
+- Use structured logging
+- Validate all inputs
+- **Use interfaces for cross-package dependencies**
+- **Inject dependencies via constructor**
+- **Extract shared types to domain/shared or pkg/**
+
+### Never Do ❌
+- Import infrastructure from domain
+- Business logic in handlers
+- Ignore errors
+- Use SELECT *
+- Store context in struct
+- Use string concatenation for SQL
+- Allow cross-tenant data access
+- **Create circular imports between packages**
+- **Import concrete types when interface suffices**
+- **Import outward from inner layers**
+
+### Always Remember 🧠
+- PostgreSQL max_connections = 100 is GLOBAL (not per database)
+- Pool size must be SMALL (3 per tenant)
+- All tenant databases sharing single instance
+- Clean Architecture: dependencies point inward
+- Domain layer has NO external dependencies
+- **Dependency flow: presentation → application → domain ← infrastructure**
+- **If two packages need each other, extract shared types or use interfaces**
+- **Check `go build ./...` to detect import cycles early**
+
+### Circular Dependency Quick Check 🔄
+```
+Before adding import, ask:
+1. Does target package already import my package? → CYCLE!
+2. Am I importing outward (domain → infra)? → WRONG DIRECTION!
+3. Can I use interface instead of concrete? → PREFER INTERFACE!
+4. Can I extract shared types to pkg/ or domain/shared/? → DO IT!
+```
+
+---
+
+**Document Version**: 1.1
+**Based on**: PLANNING.md, ARCHITECTURE.md, TECHNICAL_SPEC.md, IMPLEMENTATION_GUIDE.md
