@@ -1,0 +1,31 @@
+version: "2"
+sql:
+  # Landlord database queries (users, corporates, assignments)
+  - engine: "postgresql"
+    queries: "sqlc/queries/landlord"
+    schema: ["sqlc/schema/landlord"]
+    gen:
+      go:
+        package: "landlord"
+        out: "internal/infrastructure/persistence/postgres/queries/landlord"
+        sql_package: "pgx/v5"
+        emit_interface: true
+        emit_json_tags: true
+        emit_prepared_queries: true
+        emit_exact_table_names: false
+        emit_empty_slices: true
+
+  # Tenant database queries (employees, positions, scores)
+  - engine: "postgresql"
+    queries: "sqlc/queries/tenant"
+    schema: ["sqlc/schema/tenant"]
+    gen:
+      go:
+        package: "tenant"
+        out: "internal/infrastructure/persistence/postgres/queries/tenant"
+        sql_package: "pgx/v5"
+        emit_interface: true
+        emit_json_tags: true
+        emit_prepared_queries: true
+        emit_exact_table_names: false
+        emit_empty_slices: true
